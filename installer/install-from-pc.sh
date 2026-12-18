@@ -3,12 +3,14 @@
 # firmware has no internet, with the help of a Linux or macOS PC on its LAN.
 #
 #   curl -fsSL https://github.com/dtechterminal/g2425g-openwrt/releases/latest/download/install-from-pc.sh | sh   (latest release)
-#   sh install-from-pc.sh [--bundle DIR] [--ip ADDR] [--port N]
+#   sh install-from-pc.sh [--bundle DIR] [--box ADDR] [--ip ADDR] [--port N]
 #                         [--ssh USER | --no-ssh] [--serve-only]
 #
 #   --bundle DIR   use release files already in DIR instead of downloading
+#   --box ADDR     the stock box's address (default: found by itself among
+#                  this PC's gateways, 192.168.1.254, 192.168.1.1, ...)
 #   --ip ADDR      this PC's address on the box's LAN (default: the address
-#                  this PC uses to reach 192.168.1.254)
+#                  this PC uses to reach the box)
 #   --port N       port to serve on (default: a free one the OS picks)
 #   --ssh USER     run the installer on the box over SSH as USER (a stock
 #                  account with a root shell); --no-ssh: never ask
@@ -34,7 +36,7 @@ PIN_bootflag='@SHA256_bootflag@'
 PIN_factory='@SHA256_factory@'
 # ------------------------------------------------------------------------
 
-BOX=192.168.1.254
+BOX=${G2425G_BOX:-}
 BUNDLE='' IP='' PORT=0 SSHUSER='' NOSSH=0 SERVEONLY=0
 
 say()  { printf '%s\n' "$*"; }
@@ -43,13 +45,14 @@ die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--bundle) BUNDLE=$2; shift ;;
+	--box) BOX=$2; shift ;;
 	--ip) IP=$2; shift ;;
 	--port) PORT=$2; shift ;;
 	--ssh) SSHUSER=$2; shift ;;
 	--no-ssh) NOSSH=1 ;;
 	--serve-only) SERVEONLY=1; NOSSH=1 ;;
 	--base-url) BASE_URL=$2; shift ;;	# for testing a release copy
-	-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) die "unknown option $1 (see --help)" ;;
 	esac
 	shift
@@ -109,6 +112,91 @@ for f in install.sh slotcompose slotwrite bootflag "$FACTORY"; do
 	[ "$got" = "$pin" ] || die "$f: SHA-256 mismatch (got $got, expected $pin)."
 	say "$f: SHA-256 OK"
 done
+
+# ---- find the box ----------------------------------------------------------
+# Stock's LAN address depends on its settings (192.168.1.254 by default,
+# 192.168.1.1 on Airtel's and other operator builds). Try this PC's gateways
+# and the usual addresses, and pick the one that looks most like a Nokia ONT
+# (the same scoring as install-from-pc.ps1). The address is only needed to
+# find this PC's own address and for SSH, so --ip with --serve-only (or
+# --no-ssh) skips the search.
+probe_box() {	# $1: address -> prints 0 no box, 1 SSH/telnet, 2-3 looks like a Nokia ONT
+	"$PY" -I -c '
+import re, socket, sys, urllib.error, urllib.request
+ip, score = sys.argv[1], 0
+nokia = re.compile(r"(?i)AONT|Nokia|G-?2425|ALCL")
+try:
+    with socket.create_connection((ip, 23), 1.5) as s:
+        score, txt = 1, b""
+        s.settimeout(3)
+        try:
+            while len(txt) < 2048 and not re.search(rb"(?i)login|password", txt):
+                b = s.recv(2048)
+                if not b:
+                    break
+                txt += b
+        except OSError:
+            pass
+        if nokia.search(txt.decode("latin-1")):
+            score = 3
+except OSError:
+    pass
+if score == 0:
+    try:
+        socket.create_connection((ip, 22), 1.5).close()
+        score = 1
+    except OSError:
+        pass
+if score < 3:
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a):
+            return None
+    page = ""
+    try:
+        r = urllib.request.build_opener(NoRedirect).open("http://%s/" % ip, timeout=4)
+        page = r.read(65536).decode("latin-1") + " " + (r.headers.get("Location") or "")
+    except urllib.error.HTTPError as e:
+        page = e.headers.get("Location") or ""
+    except Exception:
+        pass
+    if nokia.search(page):
+        score = max(score, 2)
+print(score)
+' "$1" 2>/dev/null || echo 0
+}
+gateways() {
+	if command -v ip >/dev/null 2>&1; then
+		ip -4 route show default 2>/dev/null | sed -n 's/.* via \([0-9.]*\).*/\1/p'
+	elif command -v route >/dev/null 2>&1; then
+		route -n get default 2>/dev/null | sed -n 's/^ *gateway: *\([0-9.]*\).*/\1/p'
+	fi
+}
+if [ -z "$BOX" ] && { [ -z "$IP" ] || [ "$NOSSH" = 0 ]; }; then
+	say "Looking for the box..."
+	best=0 tried=' '
+	for c in $(gateways) 192.168.1.254 192.168.1.1 192.168.18.1 192.168.0.1; do
+		case "$tried" in *" $c "*) continue ;; esac
+		tried="$tried$c "
+		sc=$(probe_box "$c")
+		case "$sc" in [0-3]) ;; *) sc=0 ;; esac
+		if [ "$sc" -gt "$best" ]; then best=$sc; BOX=$c; fi
+		[ "$best" -ge 3 ] && break
+	done
+	if [ "$best" -ge 1 ]; then
+		say "the box is at $BOX"
+	else
+		BOX=
+		if tty_ok; then
+			ask_tty "Could not find the box by itself. Its IP address (its web page address, e.g. 192.168.1.1): "
+			BOX=$REPLY
+		fi
+		[ -n "$BOX" ] || die "could not find the box. Pass --box ADDR (its web page address, e.g. 192.168.1.1)."
+	fi
+fi
+case "$BOX" in
+'') BOX=192.168.1.254 ;;	# --ip and no SSH: only used in messages
+*[!0-9.]*|*..*|.*|*.) die "--box: not an IPv4 address: $BOX" ;;
+esac
 
 # ---- this PC's address on the box's LAN ----------------------------------
 if [ -z "$IP" ]; then

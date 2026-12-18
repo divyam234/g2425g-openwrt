@@ -474,6 +474,48 @@ if [ -n "$REALCURL" ] && command -v python3 >/dev/null; then
 	PC=$!; sleep 3; kill $PC 2>/dev/null; wait $PC; rc=$?
 	check "PC helper refuses a tampered download" "grep -q 'SHA-256 mismatch' $T/pc2.log && ! grep -q '^curl -fsSo' $T/pc2.log"
 	kill $GH 2>/dev/null; wait $GH 2>/dev/null
+	# Finding the box, in a throwaway network namespace so that no probe can
+	# reach a real router: loopback gets the stock addresses, and a fake
+	# stock telnet banner answers on one of them.
+	if command -v unshare >/dev/null && command -v ip >/dev/null && unshare -rn true 2>/dev/null; then
+		cat > $T/boxns.sh <<'NSEOF'
+# $1 helper, $2 bundle, $3 log, $4 address for the fake box ('' none), $5.. helper options
+h=$1 b=$2 log=$3 box=$4; shift 4
+ip link set lo up
+for a in 192.168.1.254 192.168.1.1; do ip addr add $a/32 dev lo; done
+if [ -n "$box" ]; then
+	python3 -I -c '
+import socket, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((sys.argv[1], 23)); s.listen(8)
+while True:
+    c, _ = s.accept(); c.sendall(b"\r\nG-2425G-A AONT\r\nlogin: "); c.close()
+' "$box" &
+	FAKE=$!
+	sleep 0.5
+fi
+sh "$h" --bundle "$b" "$@" > "$log" 2>&1 &
+P=$!
+for i in $(seq 150); do
+	grep -q -e '^curl -fsSo /tmp/i.sh' -e 'ERROR' "$log" && break
+	kill -0 $P 2>/dev/null || break
+	sleep 0.1
+done
+kill $P 2>/dev/null; wait $P 2>/dev/null
+[ -n "${FAKE:-}" ] && kill $FAKE 2>/dev/null
+exit 0
+NSEOF
+		unshare -rn sh $T/boxns.sh $D/install-from-pc.sh $D $T/pc4.log 192.168.1.1 --serve-only
+		check "PC helper finds a box on 192.168.1.1 (Airtel builds) by itself" "grep -q 'the box is at 192.168.1.1' $T/pc4.log && grep -q '^curl -fsSo /tmp/i.sh http://192.168.1.1:' $T/pc4.log"
+		unshare -rn sh $T/boxns.sh $D/install-from-pc.sh $D $T/pc5.log '' --serve-only
+		check "PC helper stops when no box answers and nobody can be asked" "grep -q 'could not find the box. Pass --box' $T/pc5.log && ! grep -q '^curl -fsSo' $T/pc5.log"
+		unshare -rn sh $T/boxns.sh $D/install-from-pc.sh $D $T/pc6.log '' --box 192.168.1.1 --serve-only
+		check "PC helper takes --box without searching" "! grep -q 'Looking for the box' $T/pc6.log && grep -q '^curl -fsSo /tmp/i.sh http://192.168.1.1:' $T/pc6.log"
+		unshare -rn sh $T/boxns.sh $D/install-from-pc.sh $D $T/pc7.log '' --box '192.168.1.1;x' --serve-only
+		check "PC helper refuses a --box that is not an IPv4 address" "grep -q 'not an IPv4 address' $T/pc7.log && ! grep -q '^curl -fsSo' $T/pc7.log"
+	else
+		echo "SKIP finding the box: no unprivileged network namespace (unshare -rn)"
+	fi
 	sh "$TOP/installer/install-from-pc.sh" --serve-only > $T/pc3.log 2>&1
 	check "PC helper template refuses to run" "grep -q 'unreleased template' $T/pc3.log"
 else

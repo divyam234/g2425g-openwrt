@@ -94,8 +94,10 @@ TLS and checks every file. It then serves the files on your LAN over plain HTTP,
 port the OS picks, bound to the PC's LAN address. It prints a hash-pinned line to paste
 into the stock shell, which runs `install.sh --base-url http://<pc>:<port>`. If you
 give it a stock SSH user, it can run that line over SSH itself, with the old algorithms
-the stock dropbear needs. Otherwise paste it. It needs `curl`, `sha256sum` (or
-`shasum`) and Python 3.
+the stock dropbear needs. Otherwise paste it. It finds the box by itself among the
+PC's gateways, `192.168.1.254` and `192.168.1.1` (Airtel's builds); to name it, add
+`--box ADDR` (with `curl ... | sh -s -- --box 192.168.1.1`). It needs `curl`,
+`sha256sum` (or `shasum`) and Python 3.
 
 **On Windows**, run this in PowerShell instead (no admin, nothing to install; the PC
 needs internet, the box doesn't): `irm https://github.com/dtechterminal/g2425g-openwrt/releases/latest/download/install-from-pc.ps1 | iex`
