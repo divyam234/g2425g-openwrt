@@ -11,9 +11,13 @@ community route is:
 1. Log in to the stock web UI as admin (the password is on the sticker).
 2. Export the configuration backup.
 3. Decrypt it with [rajkosto's `nokia-router-cfg-tool.py`](https://gist.github.com/rajkosto/e2b2455d457cc2be82dbb5c85e22d708), which has G2425 support.
-4. Enable SSH/telnet and root access, then re-encrypt and import it.
+4. Enable SSH/telnet and root access, then re-encrypt and import it. Log in as `ONTUSER`,
+   not `admin`: in the decrypted file, set `LimitAccount_ONTUSER` to `false` so that account
+   gets a root shell instead of Nokia's CLI.
 
 Newer firmwares use a per-device encryption that needs extra device info; see the tool's notes.
+
+Some ISP builds (Airtel's, for one) answer on `192.168.1.1` instead of `192.168.1.254`.
 
 The `admin` login on SSH opens Nokia's own CLI (`user>`), not a Linux shell. Its `shell`
 command asks for a dynamic `Password2` that changes per device. There is no way here to
