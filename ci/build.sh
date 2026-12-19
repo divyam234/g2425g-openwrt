@@ -319,6 +319,7 @@ prepare_config() {
 	fi
 	grep -q "^CONFIG_TARGET_econet_en7528_DEVICE_$DEVICE=y" "$c" || die "device not selected after defconfig"
 	check_ssh_kex "$c" "the .config after defconfig"
+	check_wpad_config "$c" "the .config after defconfig"
 	# the web phone (WebRTC) needs DTLS-SRTP from the image's libopenssl
 	if grep -q '^CONFIG_PACKAGE_libopenssl=[ym]$' "$c"; then
 		grep -qx 'CONFIG_OPENSSL_WITH_DTLS=y' "$c" || die "libopenssl without DTLS: web phone calls would fail"
@@ -784,6 +785,19 @@ ssh_kex_last() {
 }
 # check_ssh_kex CONFIG WHAT: CONFIG (a diffconfig or .config) selects every
 # SSH_KEX symbol
+check_wpad_config() {
+	local cfg=$1 label=$2
+	# If wpad-mbedtls is requested in diffconfig, defconfig must keep it =y
+	# and must not leave wpad-basic-mbedtls =y alongside it.
+	if grep -qx 'CONFIG_PACKAGE_wpad-mbedtls=y' "$TOP/configs/g2425g-test.diffconfig"; then
+		grep -qx 'CONFIG_PACKAGE_wpad-mbedtls=y' "$cfg" || \
+			die "$label: lacks 'CONFIG_PACKAGE_wpad-mbedtls=y'"
+		if grep -qx 'CONFIG_PACKAGE_wpad-basic-mbedtls=y' "$cfg"; then
+			die "$label: both wpad-mbedtls and wpad-basic-mbedtls are =y"
+		fi
+	fi
+}
+
 check_ssh_kex() {
 	local k
 	for k in $SSH_KEX; do
