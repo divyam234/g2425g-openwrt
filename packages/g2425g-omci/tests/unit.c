@@ -895,6 +895,60 @@ static void test_veip_service(struct omci_ctx *ctx)
 	dp_free(dp);
 	OK(strstr(json, "\"uni\":257,\"bridge\":257,") != NULL, "no GEM port anywhere: the configured router UNI");
 	free(json);
+
+	/*
+	 * Per-PCP identity rules on one VLAN (e.g. JioFiber VLAN 1015 with
+	 * PCP 0,4,5,6,7 mapped to separate GEMs/T-CONTs): must stay pcp:"copy"
+	 * rather than collapsing into fixed pcp:7 from the last rule.
+	 */
+	setup(ctx, 1);
+	for (int i = 0; i < 5; i++) {
+		uint16_t id = (uint16_t)(366 + i), tc = (uint16_t)(0x8001 + i);
+
+		req(ctx, MT_SET, true, 262, tc, (uint8_t[]){ 0x80, 0, id >> 8, id & 0xff }, 4);
+		req(ctx, MT_CREATE, true, 268, id,
+		    (uint8_t[]){ id >> 8, id & 0xff, tc >> 8, tc & 0xff, 3, tc >> 8, tc & 0xff }, 7);
+	}
+	req(ctx, MT_CREATE, true, 45, 0x0401, (uint8_t[]){ 0, 0, 0, 0x80, 0, 0x14, 0, 2, 0, 0x0f }, 10);
+	req(ctx, MT_CREATE, true, 47, 0x0e01, (uint8_t[]){ 0x04, 0x01, 1, 11, 0x0e, 0x01, 0, 0, 0, 1 }, 10);
+	req(ctx, MT_CREATE, true, 171, 0x0e01, (uint8_t[]){ 10, 0x0e, 0x01 }, 3);
+	default_drops(ctx, 0x0e01);
+	memset(c, 0xff, 18);
+	req(ctx, MT_CREATE, true, 130, 0x0001, c, 18);
+	req(ctx, MT_CREATE, true, 47, 0x0001, (uint8_t[]){ 0x04, 0x01, 0x81, 3, 0, 1, 0, 0, 0, 1 }, 10);
+	memset(c, 0, sizeof(c));
+	put16(c, 1015);
+	c[24] = 0x10;
+	c[25] = 1;
+	req(ctx, MT_CREATE, true, 84, 0x0001, c, 26);
+	for (int i = 0; i < 5; i++) {
+		uint16_t id = (uint16_t)(366 + i);
+
+		req(ctx, MT_CREATE, true, 266, id, (uint8_t[]){ id >> 8, id & 0xff, 5, 0, 1, 0, 0, 0, 1 }, 9);
+	}
+	memset(c, 0xff, 18);
+	c[0] = 0x7f; c[1] = 0x80;
+	put16(c + 2 + 2 * 0, 366);
+	put16(c + 2 + 2 * 4, 367);
+	put16(c + 2 + 2 * 5, 368);
+	put16(c + 2 + 2 * 6, 369);
+	put16(c + 2 + 2 * 7, 370);
+	req(ctx, MT_SET, true, 130, 0x0001, c, 18);
+	const int pcps[5] = { 0, 4, 5, 6, 7 };
+	for (int i = 0; i < 5; i++) {
+		ev_rule(rule, 15, 0, pcps[i], 1015, 1, 15, 0, pcps[i], 1015, 2);
+		set_rule_on(ctx, 0x0e01, rule);
+	}
+	dp = dp_build(ctx);
+	json = NULL;
+	m = open_memstream(&json, &jlen);
+	dp_json(dp, m);
+	fclose(m);
+	dp_free(dp);
+	OK(strstr(json, "{\"router_vid\":1015,\"double_tagged\":false,\"action\":\"translate\",\"network_vid\":1015,"
+		      "\"pcp\":\"copy\",\"gem_by_pcp\":[366,0,0,0,367,368,369,370]}") != NULL,
+	   "per-PCP identity rules keep pcp:\"copy\" instead of forcing pcp:7");
+	free(json);
 }
 
 /* system() is wrapped; the identity test needs a real mkdir -p */

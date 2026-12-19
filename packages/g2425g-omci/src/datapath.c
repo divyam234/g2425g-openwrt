@@ -29,6 +29,7 @@
 struct dp_rule_info {
 	int cls;		/* 0 untagged, 1 single, 2 double */
 	bool deflt;
+	int fprio;		/* single: inner priority filter; double: outer; 8 any */
 	int fvid;		/* single: inner VID filter; double: outer; 4096 any */
 	int remove;		/* 3 = drop */
 	int add;		/* tags added */
@@ -78,13 +79,16 @@ static void rule_decode(const uint8_t *r, struct dp_rule_info *o)
 	if (fo_prio == 15 && fi_prio == 15) {
 		o->cls = 0;
 		o->deflt = true;	/* the one no-tag class */
+		o->fprio = 15;
 	} else if (fo_prio == 15) {
 		o->cls = 1;
 		o->deflt = fi_prio == 14;
+		o->fprio = (int)fi_prio;
 		o->fvid = (int)((w2 >> 15) & 0x1fff);
 	} else {
 		o->cls = 2;
 		o->deflt = fo_prio == 14;
+		o->fprio = (int)fo_prio;
 		o->fvid = (int)((w1 >> 15) & 0x1fff);
 	}
 	o->remove = (int)(w3 >> 30);
@@ -264,7 +268,7 @@ static void build_vlans(struct omci_ctx *ctx, struct dp *dp, struct me *bp)
 		} else if (ri.add) {
 			net = (uint16_t)ri.tvid;
 			action = ri.cls == 0 ? G2425G_VLAN_PUSH : G2425G_VLAN_TRANSLATE;
-			if (ri.tprio <= 7) {
+			if (ri.tprio <= 7 && !(ri.fprio <= 7 && ri.tprio == ri.fprio)) {
 				pcp_mode = G2425G_PCP_FIXED;
 				pcp = (uint8_t)ri.tprio;
 			}
