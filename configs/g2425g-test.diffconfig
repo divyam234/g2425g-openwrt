@@ -282,7 +282,15 @@ CONFIG_PACKAGE_ucode-mod-socket=y
 CONFIG_PACKAGE_uhttpd=y
 CONFIG_PACKAGE_uhttpd-mod-ubus=y
 CONFIG_PACKAGE_uhttpd-mod-ucode=y
+# Multi-AP WiFi roaming (802.11k/v/r): usteer coordinates neighbor reports
+# and client steering across APs (~53 KiB), and wpad-mbedtls adds 802.11v
+# (BSS transition management) which wpad-basic-mbedtls omits.
+# wpad-basic-mbedtls is a target default package: without the "not set"
+# line defconfig keeps it (it conflicts with wpad-mbedtls).
+CONFIG_PACKAGE_usteer=y
 CONFIG_PACKAGE_wireguard-tools=y
+CONFIG_PACKAGE_wpad-mbedtls=y
+# CONFIG_PACKAGE_wpad-basic-mbedtls is not set
 # Hot userspace as plain MIPS32 instead of MIPS16 (needs the
 # CONFIG_PKG_NO_MIPS16 patch on the openwrt branch). Source package names:
 # asterisk (all its codec/chan/res modules), uhttpd, ucode (+ ucode-mod-*),
