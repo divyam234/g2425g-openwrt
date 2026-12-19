@@ -9,7 +9,7 @@ OpenWrt fails to boot.
 
 > **Experimental.** It works as a router or access point, and since v2026.12.9 it can run the
 > Internet over GPON fibre itself, without the ONT. Fibre works on Tata Play Fiber (Nokia OLT, PPPoE),
-> tested by us, and on Airtel, reported by a user. Since v2026.12.19 fibre traffic runs through the
+> tested by us, and on Airtel and JioFiber (IPoE, VLAN 1015), reported by users. Since v2026.12.19 fibre traffic runs through the
 > hardware NAT engine in both directions ([details](notes/research/gpon.md#133-o5-omci-data-path-and-pppoe-gpon-works-end-to-end-2026-12-05-1900-2230)).
 
 ## Why this firmware
@@ -27,7 +27,7 @@ OpenWrt fails to boot.
 | Board LEDs and buttons | ✅ | ❌ LEDs unmapped | ✅ |
 | Offload | ✅ hardware NAT, QoS | ❌ | ✅ hardware NAT (turns itself off if it gets stuck), flow offload, crypto engine |
 | Phone port (FXS) | ✅ ISP-provisioned | ❌ | 🧪 SIP (IPv4 and IPv6); voice firmware copied from your own stock slot, Asterisk as a one-click add-on |
-| GPON fibre | ✅ | ❌ | 🧪 PPPoE over GPON (Tata Play Fiber, Airtel); hardware NAT both ways; laser calibration restored after a power cut |
+| GPON fibre | ✅ | ❌ | 🧪 PPPoE (Tata Play Fiber, Airtel) and IPoE (JioFiber) over GPON; hardware NAT both ways; laser calibration restored after a power cut |
 
 Details: [the community port](notes/research/community-port.md), [upstream OpenWrt](notes/research/upstream-openwrt.md).
 
@@ -163,14 +163,58 @@ Settings › Internet put the WAN on the fibre port and enter your provider's PP
 fibre comes up at boot and registers again whenever the link
 drops.
 
-- Works on Tata Play Fiber (Nokia OLT, PPPoE on VLAN 4051) and on Airtel; other providers may
-  need work. IPv4 and IPv6 run through the hardware NAT engine.
+- Works on Tata Play Fiber (Nokia OLT, PPPoE on VLAN 4051), Airtel (PPPoE), and JioFiber
+  (IPoE on VLAN 1015, dual-stack IPv4 + IPv6 PD); other providers may need work. IPv4 and IPv6
+  run through the hardware NAT engine.
 - The box uses its own GPON serial and password. Settings › Internet › Advanced can override
   them if your provider registered a different ONT.
 - After a power cut the router reloads the optics' laser calibration from the box's own
   factory data; nothing is written to flash.
 - It works with the box's usual optics: UX3320S0, and UX3320B1 (optics whose chip ID reads
   blank). With other optics Settings › Internet says so and the laser stays off.
+
+#### JioFiber (IPoE on VLAN 1015)
+
+JioFiber authenticates by the stock ONT's GPON serial, WAN MAC, and DHCPv4 options rather than
+PPPoE. To replace a Sercomm ONT (e.g. `JCOW414`, sticker MAC `AA:BB:CC:DD:EE:FF`):
+
+```sh
+# 1. Clone GPON identity (SCOM + last 8 hex digits of sticker MAC, OUI = first 6)
+uci set g2425g-gpon.identity.serial='SCOMCCDDEEFF'
+uci set g2425g-gpon.identity.oui='AABBCC'
+uci set g2425g-gpon.identity.hw_version='0001'
+uci commit g2425g-gpon
+
+# 2. Match WAN MAC on pon0 / pon0.1015 and set Jio BRAS DHCPv4 options (60, 61, suppress 12)
+uci set network.pon0_dev=device
+uci set network.pon0_dev.name='pon0'
+uci set network.pon0_dev.macaddr='aa:bb:cc:dd:ee:ff'
+
+uci set network.pon0_1015=device
+uci set network.pon0_1015.type='8021q'
+uci set network.pon0_1015.ifname='pon0'
+uci set network.pon0_1015.vid='1015'
+uci set network.pon0_1015.name='pon0.1015'
+uci set network.pon0_1015.macaddr='aa:bb:cc:dd:ee:ff'
+
+uci set network.wan.device='pon0.1015'
+uci set network.wan.proto='dhcp'
+uci set network.wan.hostname='*'
+uci set network.wan.vendorid='AA:BB:CC:DD:EE:FF'
+uci set network.wan.clientid='01aabbccddeeff'
+
+# Use @wan so DHCPv6 starts after DHCPv4 comes up on boot
+uci set network.wan6=interface
+uci set network.wan6.device='@wan'
+uci set network.wan6.proto='dhcpv6'
+uci set network.wan6.reqaddress='try'
+uci set network.wan6.reqprefix='auto'
+uci commit network
+```
+
+If DHCPv4 receives `DHCP NAK` or stops replying right after swapping from the stock ONT (or after
+trying without Option 60/61), keep the GPON laser off for ~5 minutes so Jio's BNG clears the old
+session, then start `g2425g-fibre` again.
 
 [GPON notes](notes/research/gpon.md).
 
