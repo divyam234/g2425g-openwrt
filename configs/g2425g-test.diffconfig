@@ -191,6 +191,8 @@ CONFIG_PACKAGE_kmod-sched-cake=y
 CONFIG_PACKAGE_kmod-sched-core=y
 # sch_ets for the QDMA ETS offload (patch 110); inert until a qdisc is added.
 CONFIG_PACKAGE_kmod-sched-ets=y
+# Ship the matching TUN driver for VPN clients installed separately.
+CONFIG_PACKAGE_kmod-tun=y
 CONFIG_PACKAGE_kmod-udptunnel4=y
 CONFIG_PACKAGE_kmod-udptunnel6=y
 CONFIG_PACKAGE_kmod-wireguard=y
